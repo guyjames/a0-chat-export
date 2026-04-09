@@ -1,0 +1,280 @@
+<html>
+<head>
+  <script type="module">
+    import { fetchApi } from "/js/api.js";
+
+    // Export mode state: false = full, true = clean (user-facing only)
+    window._chatExportClean = false;
+
+    async function doExport(format) {
+      var ctxid = globalThis.getContext?.();
+      if (!ctxid) {
+        alert("No active chat selected.");
+        return;
+      }
+
+      var btn = document.getElementById("chat-export-btn");
+      var origHTML = btn?.innerHTML;
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="animation:chat-export-spin 1s linear infinite"><path d="M12 4V2A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8z"></path></svg><p>Exporting…</p>';
+      }
+
+      try {
+        var resp = await fetchApi("/plugins/chat_export/export_chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            context: ctxid,
+            format: format,
+            clean: window._chatExportClean,
+          }),
+        });
+
+        if (!resp.ok) {
+          var err = await resp.text();
+          alert("Export failed: " + err);
+          return;
+        }
+
+        var blob = await resp.blob();
+        var disposition = resp.headers.get("Content-Disposition") || "";
+        var filename = "chat-export." + format;
+        var match = disposition.match(/filename[^"']*"([^"]+)"/);
+        if (match) filename = match[1];
+
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        alert("Export error: " + err.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHTML;
+        }
+        closeExportMenu();
+      }
+    }
+
+    function toggleExportMenu(e) {
+      e?.stopPropagation();
+      var menu = document.getElementById("chat-export-menu");
+      if (!menu) return;
+      var isOpen = menu.classList.contains("chat-export-menu-open");
+      if (isOpen) {
+        closeExportMenu();
+      } else {
+        menu.classList.add("chat-export-menu-open");
+      }
+    }
+
+    function closeExportMenu() {
+      var menu = document.getElementById("chat-export-menu");
+      if (menu) menu.classList.remove("chat-export-menu-open");
+    }
+
+    function setCleanMode(clean) {
+      window._chatExportClean = clean;
+      var cleanBtn = document.getElementById("chat-export-mode-clean");
+      var fullBtn = document.getElementById("chat-export-mode-full");
+      if (cleanBtn) cleanBtn.classList.toggle("chat-export-mode-active", clean);
+      if (fullBtn) fullBtn.classList.toggle("chat-export-mode-active", !clean);
+    }
+
+    window._chatExport = { toggleExportMenu: toggleExportMenu, doExport: doExport, closeExportMenu: closeExportMenu, setCleanMode: setCleanMode };
+  </script>
+</head>
+<body>
+  <div class="chat-export-inline-wrapper" x-data>
+    <button
+      type="button"
+      id="chat-export-btn"
+      class="text-button"
+      title="Export chat"
+      onclick="window._chatExport?.toggleExportMenu(event)"
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M14,2H6A2,2 0 0,0 4,4V20A2,2 0 0,0 6,22H18A2,2 0 0,0 20,20V8L14,2M18,20H6V4H13V9H18V20M12,11L16,15H13.5V18H10.5V15H8L12,11Z"></path>
+      </svg>
+      <p>Export</p>
+    </button>
+    <div id="chat-export-menu" class="chat-export-popup">
+      <div class="chat-export-popup-title">Export as…</div>
+      <div class="chat-export-mode-toggle">
+        <button type="button" id="chat-export-mode-full" class="chat-export-mode-btn chat-export-mode-active" onclick="window._chatExport?.setCleanMode(false)">Full</button>
+        <button type="button" id="chat-export-mode-clean" class="chat-export-mode-btn" onclick="window._chatExport?.setCleanMode(true)">Clean</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Initialize immediately — x-extension injects after DOMContentLoaded
+    (function initExportMenu() {
+      var container = document.getElementById("chat-export-menu");
+      if (!container) {
+        requestAnimationFrame(initExportMenu);
+        return;
+      }
+
+      var formats = [
+        { id: "md",   label: "Markdown",  icon: "description" },
+        { id: "txt",  label: "Plain Text", icon: "article" },
+        { id: "pdf",  label: "PDF",        icon: "picture_as_pdf" },
+        { id: "docx", label: "Word",       icon: "docs" },
+        { id: "html", label: "HTML",       icon: "code" },
+        { id: "epub", label: "EPUB",       icon: "menu_book" },
+        { id: "tex",  label: "LaTeX",      icon: "functions" },
+        { id: "rst",  label: "reST",       icon: "data_object" },
+        { id: "odt",  label: "ODT",       icon: "note_add" },
+        { id: "rtf",  label: "RTF",       icon: "text_snippet" },
+      ];
+
+      var sep = document.createElement("div");
+      sep.className = "chat-export-sep";
+      container.appendChild(sep);
+
+      formats.forEach(function(f) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chat-export-format-btn";
+        btn.innerHTML =
+          '<span class="material-symbols-outlined">' + f.icon + '</span>' +
+          '<span class="chat-export-format-label">' + f.label + '</span>' +
+          '<span class="chat-export-format-ext">.' + f.id + '</span>';
+        btn.addEventListener("click", function() { window._chatExport?.doExport(f.id); });
+        container.appendChild(btn);
+      });
+    })();
+
+    // Close menu on outside click
+    document.addEventListener("click", function(e) {
+      var wrapper = e.target.closest ? e.target.closest(".chat-export-inline-wrapper") : null;
+      if (!wrapper) window._chatExport?.closeExportMenu();
+    });
+  </script>
+
+  <style>
+    .chat-export-inline-wrapper {
+      position: relative;
+    }
+
+    #chat-export-btn {
+      position: relative;
+    }
+
+    @keyframes chat-export-spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Popup dropdown — appears above the button row */
+    .chat-export-popup {
+      display: none;
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 0;
+      background: var(--color-surface, #1e1e2e);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+      z-index: 2000;
+      overflow: hidden;
+      min-width: 180px;
+      max-height: 70vh;
+      overflow-y: auto;
+    }
+
+    .chat-export-popup.chat-export-menu-open {
+      display: block;
+    }
+
+    .chat-export-popup-title {
+      padding: 8px 12px 4px;
+      font-size: 0.65rem;
+      font-weight: 600;
+      opacity: 0.5;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    /* Mode toggle: Full | Clean */
+    .chat-export-mode-toggle {
+      display: flex;
+      margin: 4px 10px 2px;
+      border: 1px solid var(--color-border);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+
+    .chat-export-mode-btn {
+      flex: 1;
+      padding: 4px 8px;
+      border: none;
+      background: transparent;
+      color: var(--color-text);
+      font-size: 0.7rem;
+      font-family: inherit;
+      cursor: pointer;
+      opacity: 0.5;
+      transition: all 0.15s;
+    }
+
+    .chat-export-mode-btn.chat-export-mode-active {
+      background: var(--color-background-hover, rgba(255,255,255,0.08));
+      opacity: 1;
+      font-weight: 600;
+    }
+
+    .chat-export-mode-btn:hover:not(.chat-export-mode-active) {
+      opacity: 0.7;
+    }
+
+    .chat-export-sep {
+      height: 1px;
+      background: var(--color-border);
+      margin: 6px 0;
+    }
+
+    .chat-export-format-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 12px;
+      border: none;
+      background: transparent;
+      color: var(--color-text);
+      font-size: 0.8rem;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 0.12s;
+      text-align: left;
+    }
+
+    .chat-export-format-btn:hover {
+      background: var(--color-background-hover, rgba(255,255,255,0.06));
+    }
+
+    .chat-export-format-btn .material-symbols-outlined {
+      font-size: 16px;
+      opacity: 0.7;
+    }
+
+    .chat-export-format-label {
+      flex: 1;
+    }
+
+    .chat-export-format-ext {
+      font-size: 0.7rem;
+      opacity: 0.4;
+      font-family: monospace;
+    }
+  </style>
+</body>
+</html>
