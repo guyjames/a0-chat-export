@@ -52,6 +52,18 @@
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
+
+        // The backend falls back to Markdown when pandoc/the PDF engine isn't
+        // available. Surface that so a ".md only" result is never a mystery.
+        if (resp.headers.get("X-Chat-Export-Fallback") === "true" && format !== "md") {
+          alert(
+            "Exported as Markdown (.md) instead of ." + format + ".\n\n" +
+            "The document converter (pandoc) isn't installed yet. It installs " +
+            "automatically when the plugin is installed (or when the server starts). " +
+            "If you just installed the plugin, give it a moment and try again; " +
+            "otherwise see the plugin README for a one-line manual install."
+          );
+        }
       } catch (err) {
         alert("Export error: " + err.message);
       } finally {
@@ -122,6 +134,14 @@
         requestAnimationFrame(initExportMenu);
         return;
       }
+
+      // Idempotent rebuild: A0 can re-inject / re-evaluate this extension's script,
+      // which would append a second copy of the format list into the same menu
+      // (the duplicate-list bug). Remove any previously-rendered formats first so
+      // there is always exactly one set, no matter how many times this runs.
+      container.querySelectorAll(".chat-export-sep, .chat-export-format-btn").forEach(function (el) {
+        el.remove();
+      });
 
       var formats = [
         { id: "md",   label: "Markdown",  icon: "description" },
