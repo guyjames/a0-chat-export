@@ -2,6 +2,7 @@
 <head>
   <script type="module">
     import { fetchApi } from "/js/api.js";
+    import { toastFrontendError, toastFrontendWarning } from "/components/notifications/notification-store.js";
 
     // Export mode state: false = full, true = clean (user-facing only)
     window._chatExportClean = false;
@@ -9,7 +10,7 @@
     async function doExport(format) {
       var ctxid = globalThis.getContext?.();
       if (!ctxid) {
-        alert("No active chat selected.");
+        void toastFrontendError("No active chat selected.", "Chat Export");
         return;
       }
 
@@ -34,7 +35,7 @@
 
         if (!resp.ok) {
           var err = await resp.text();
-          alert("Export failed: " + err);
+          void toastFrontendError("Export failed: " + err, "Chat Export");
           return;
         }
 
@@ -56,16 +57,17 @@
         // The backend falls back to Markdown when pandoc/the PDF engine isn't
         // available. Surface that so a ".md only" result is never a mystery.
         if (resp.headers.get("X-Chat-Export-Fallback") === "true" && format !== "md") {
-          alert(
-            "Exported as Markdown (.md) instead of ." + format + ".\n\n" +
+          void toastFrontendWarning(
+            "Exported as Markdown (.md) instead of ." + format + ". " +
             "The document converter (pandoc) isn't installed yet. It installs " +
             "automatically when the plugin is installed (or when the server starts). " +
             "If you just installed the plugin, give it a moment and try again; " +
-            "otherwise see the plugin README for a one-line manual install."
+            "otherwise see the plugin README for a one-line manual install.",
+            "Chat Export"
           );
         }
       } catch (err) {
-        alert("Export error: " + err.message);
+        void toastFrontendError("Export error: " + err.message, "Chat Export");
       } finally {
         if (btn) {
           btn.disabled = false;
