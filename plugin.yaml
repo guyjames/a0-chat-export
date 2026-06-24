@@ -1,7 +1,8 @@
 name: chat_export
 title: Chat Export
-description: Export full chat conversations in multiple formats (MD, TXT, PDF, DOCX, HTML, EPUB, LaTeX, RST) via pandoc.
-version: 1.0.0
+description: Export full chat conversations in multiple formats (MD, TXT, PDF, DOCX, HTML, EPUB, LaTeX, reST, ODT, RTF) via pandoc. Auto-installs pandoc + a lightweight PDF engine on install.
+version: 1.1.2
 settings_sections: []
 per_project_config: false
 per_agent_config: false
+always_enabled: false

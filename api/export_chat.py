@@ -30,7 +30,24 @@ FORMATS: Dict[str, Dict[str, str]] = {
     "rtf":  {"ext": "rtf",  "pandoc": "rtf",      "mime": "application/rtf",               "binary": True},
 }
 
-PANDOC_BINARY = shutil.which("pandoc")
+# Resolved at call time (not import time): the plugin's startup setup may install
+# pandoc after this module is first imported, and API handlers are cached for the
+# life of the process.
+def _pandoc_bin() -> str | None:
+    return shutil.which("pandoc")
+
+
+# PDF engines pandoc can drive, in preference order. xelatex stays first so anyone
+# with a LaTeX/texlive install keeps the original default behavior; weasyprint is the
+# lightweight fallback this plugin installs when no LaTeX engine is present.
+PDF_ENGINES = ("xelatex", "lualatex", "pdflatex", "tectonic", "weasyprint", "wkhtmltopdf")
+
+
+def _detect_pdf_engine() -> str | None:
+    for engine in PDF_ENGINES:
+        if shutil.which(engine):
+            return engine
+    return None
 
 
 def _sanitize_filename(name: str) -> str:
@@ -140,10 +157,14 @@ def _extract_agent_content(content: str, heading: str = "") -> str:
         return content[:500] + ("..." if len(content) > 500 else "")
 
 
-def _convert_with_pandoc(md_content: str, output_format: str, output_path: str) -> bool:
+def _convert_with_pandoc(md_content: str, output_format: str, output_path: str) -> tuple[bool, str]:
     fmt_info = FORMATS.get(output_format)
     if not fmt_info:
-        return False
+        return False, f"Unsupported format '{output_format}'."
+
+    pandoc_bin = _pandoc_bin()
+    if not pandoc_bin:
+        return False, "pandoc is not installed."
 
     pandoc_fmt = fmt_info["pandoc"]
 
@@ -156,10 +177,10 @@ def _convert_with_pandoc(md_content: str, output_format: str, output_path: str) 
             fh.write(md_content)
     except OSError as exc:
         print(f"[chat_export] failed to write temp input: {exc}")
-        return False
+        return False, f"Failed to write temp input: {exc}"
 
     cmd = [
-        PANDOC_BINARY,
+        pandoc_bin,
         "-f", "markdown",
         "-t", pandoc_fmt,
         "-o", output_path,
@@ -168,7 +189,14 @@ def _convert_with_pandoc(md_content: str, output_format: str, output_path: str) 
     ]
 
     if output_format == "pdf":
-        cmd.insert(-2, "--pdf-engine=xelatex")
+        engine = _detect_pdf_engine()
+        if not engine:
+            return False, (
+                "No PDF engine is available. Install one of: "
+                + ", ".join(PDF_ENGINES)
+                + " (weasyprint is the lightest)."
+            )
+        cmd.insert(-2, f"--pdf-engine={engine}")
 
     try:
         proc = subprocess.run(
@@ -178,12 +206,15 @@ def _convert_with_pandoc(md_content: str, output_format: str, output_path: str) 
             timeout=120,
         )
         if proc.returncode != 0:
-            print(f"[chat_export] pandoc error: {proc.stderr[:500]}")
-            return False
-        return os.path.exists(output_path) and os.path.getsize(output_path) > 0
+            err = (proc.stderr or "").strip()
+            print(f"[chat_export] pandoc error: {err[:500]}")
+            return False, f"pandoc failed: {err[:300] or 'unknown error'}"
+        if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+            return True, ""
+        return False, "pandoc produced no output."
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
         print(f"[chat_export] pandoc failed: {exc}")
-        return False
+        return False, f"pandoc failed: {exc}"
 
 def _strip_markdown(md: str) -> str:
     text = md
@@ -213,6 +244,13 @@ class ExportChat(ApiHandler):
         if not ctxid:
             return Response("Missing context id", 400)
 
+        # Reject anything that isn't a plain context id before it touches a path —
+        # `context` is caller-supplied and is interpolated into a filesystem path
+        # whose contents we return, so a value like "../../secret" must not slip
+        # through (path traversal / arbitrary file read).
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ctxid):
+            return Response("Invalid context id", 400)
+
         if fmt not in FORMATS:
             return Response(
                 f"Unsupported format '{fmt}'. Supported: {', '.join(FORMATS.keys())}",
@@ -220,6 +258,10 @@ class ExportChat(ApiHandler):
             )
 
         chat_file = files.get_abs_path("usr/chats", ctxid, "chat.json")
+        # Defense in depth: confirm the resolved path stays inside usr/chats.
+        chats_root = os.path.realpath(files.get_abs_path("usr/chats"))
+        if not os.path.realpath(chat_file).startswith(chats_root + os.sep):
+            return Response("Invalid context id", 400)
         if not os.path.isfile(chat_file):
             return Response("Chat not found", 404)
 
@@ -256,7 +298,7 @@ class ExportChat(ApiHandler):
             )
 
         # For other formats, use pandoc
-        if not PANDOC_BINARY:
+        if not _pandoc_bin():
             content_bytes = md_content.encode("utf-8")
             fallback_name = f"{base_name}.md"
             return Response(
@@ -272,11 +314,11 @@ class ExportChat(ApiHandler):
 
         with tempfile.TemporaryDirectory(prefix="chat_export_") as tmpdir:
             output_path = os.path.join(tmpdir, output_filename)
-            success = _convert_with_pandoc(md_content, fmt, output_path)
+            success, conv_err = _convert_with_pandoc(md_content, fmt, output_path)
 
             if not success:
                 return Response(
-                    f"Failed to convert to {fmt}. Pandoc error occurred.",
+                    conv_err or f"Failed to convert to {fmt}.",
                     500,
                 )
 

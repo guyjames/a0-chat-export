@@ -4,3 +4,5 @@ __pycache__/
 .gitkeep
 .enzyme/
 .enzyme-embeddings/
+.installed-*
+dist/

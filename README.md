@@ -8,7 +8,7 @@ Export full Agent Zero chat conversations in multiple formats.
 |--------|-----------|-------------|
 | Markdown | `.md` | Clean markdown with metadata header |
 | Plain Text | `.txt` | Stripped of markdown formatting |
-| PDF | `.pdf` | Via pandoc + XeLaTeX |
+| PDF | `.pdf` | Via pandoc (XeLaTeX if installed, else WeasyPrint) |
 | Word | `.docx` | Microsoft Word format |
 | HTML | `.html` | Standalone HTML |
 | EPUB | `.epub` | E-book format |
@@ -33,7 +33,8 @@ The export dropdown includes a **Full / Clean** toggle:
 
 ### Graceful Fallback
 - Markdown (.md) and Plain Text (.txt) work without pandoc
-- If pandoc is missing, other formats automatically fall back to .md
+- If pandoc is not yet available, other formats fall back to .md — and the UI now
+  tells you this happened instead of silently returning Markdown
 
 ## Usage
 
@@ -45,18 +46,38 @@ The export dropdown includes a **Full / Clean** toggle:
 
 ## Requirements
 
-- **pandoc** must be installed for PDF, DOCX, EPUB, LaTeX, RST, ODT, RTF export
-- **texlive-xetex** is needed for PDF output
-- Markdown (.md) and Plain Text (.txt) work without pandoc
+These are **installed automatically** on first startup (see Installation) — you
+normally don't need to do anything:
+
+- **pandoc** — required for PDF, DOCX, HTML, EPUB, LaTeX, reST, ODT, RTF export
+- **A PDF engine** — for `.pdf` output. The plugin installs **WeasyPrint** (a
+  lightweight, pure-Python HTML→PDF engine, no LaTeX needed). If you already have
+  a LaTeX engine (XeLaTeX/LuaLaTeX/etc.) it is preferred and used instead.
+- Markdown (.md) and Plain Text (.txt) work without any external tools
 
 ## Installation
 
-The plugin installs automatically when placed in `/a0/usr/plugins/chat_export/`.
-If pandoc is not installed:
+Install the plugin through the Agent Zero plugin UI. When it's placed, the plugin's
+install hook runs `apt-get install -y pandoc weasyprint` so every format works
+without a container restart. The same step also runs on each server start, so the
+converters survive a container recreate. It's best-effort and never blocks Agent
+Zero — until it finishes, non-text formats fall back to Markdown (the UI tells you).
+
+To install the converters manually instead (e.g. for full LaTeX PDF fidelity):
 
 ```bash
-apt-get install -y pandoc texlive-xetex texlive-fonts-recommended
+apt-get install -y pandoc weasyprint
+# optional, for LaTeX-typeset PDFs instead of WeasyPrint:
+apt-get install -y texlive-xetex texlive-fonts-recommended
 ```
+
+## Uninstall
+
+Uninstalling through the plugin UI runs the plugin's uninstall hook, which
+`apt-get remove --purge`es **only** the converters this plugin installed (tracked by
+`.installed-pandoc` / `.installed-weasyprint` markers) and `autoremove`s the
+dependencies they pulled in. A pandoc or WeasyPrint you had installed yourself is
+left untouched. The plugin leaves no files, services, or PATH/config changes behind.
 
 ## Architecture
 
@@ -64,11 +85,17 @@ apt-get install -y pandoc texlive-xetex texlive-fonts-recommended
 chat_export/
 ├── plugin.yaml              # Plugin metadata
 ├── README.md                # This file
+├── hooks.py                 # install()/uninstall() lifecycle hooks
 ├── webui/
 │   └── thumbnail.png        # Plugin icon
 ├── api/
 │   └── export_chat.py       # Backend API handler
+├── helpers/
+│   └── setup.py             # ensure()/cleanup() — installs/removes converters
 └── extensions/
+    ├── python/
+    │   └── startup_migration/
+    │       └── _50_chat_export_setup.py  # runs setup.ensure() on each boot
     └── webui/
         └── chat-input-bottom-actions-start/
             └── export-button.html  # Frontend button + dropdown
